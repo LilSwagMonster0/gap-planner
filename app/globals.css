@@ -1,0 +1,228 @@
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ════════════════════════════════════════════════════════════════════
+   AURORA OPS-CONSOLE TOKEN LAYER
+   Single CSS source of truth, mapped through tailwind.config.ts.
+   JS mirror (for maplibre paints / inline styles): lib/types.ts
+   (ACCENT, STATUS_COLOR, MODE_COLOR, MODE_FALLBACK). If you change a
+   value here, change it there too — never introduce a third copy.
+   ════════════════════════════════════════════════════════════════════ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces — RGB channel triplets: use rgb(var(--bg-0)) or rgb(var(--bg-0) / 0.5) */
+  --bg-0: 3 5 10;      /* #03050A app base */
+  --bg-1: 6 9 18;      /* #060912 raised (in-flow cards) */
+  --bg-2: 10 14 25;    /* #0A0E19 panel / floating surfaces */
+  --bg-3: 16 22 36;    /* #101624 hover fill */
+
+  /* Ink (text ramp) */
+  --ink-1: 230 241 255;  /* #E6F1FF primary */
+  --ink-2: 157 178 206;  /* #9DB2CE muted */
+  --ink-3: 92 110 133;   /* #5C6E85 dim */
+
+  /* Hairlines — full colors, alpha baked in */
+  --line-1: rgba(180, 220, 255, 0.08);  /* default border */
+  --line-2: rgba(180, 220, 255, 0.16);  /* strong border, float outlines */
+  --line-3: rgba(180, 220, 255, 0.3);   /* focus / active border */
+
+  /* Accents — channel triplets. Cyan = interaction/selection ONLY. */
+  --cyan: 109 243 255;    /* #6DF3FF interactive, focus, active nav */
+  --mint: 91 255 181;     /* #5BFFB5 success, BOOKED */
+  --violet: 180 155 255;  /* #B49BFF */
+  --amber: 255 197 107;   /* #FFC56B warning, urgency */
+  --red: 255 107 133;     /* #FF6B85 danger, overdue */
+  --ice: 120 200 255;     /* #78C8FF PLANNED status */
+
+  /* Transit-mode line colors — distinct family from status dots */
+  --mode-flight: 140 170 255;    /* periwinkle */
+  --mode-bus: 255 197 107;       /* amber */
+  --mode-train: 91 220 160;      /* jade */
+  --mode-hitchhike: 157 178 206; /* ink-2 */
+  --mode-ferry: 96 205 235;      /* sea */
+  --mode-drive: 180 155 255;     /* violet */
+  --mode-walk: 220 220 220;      /* chalk */
+
+  /* Radii — one radius per surface class */
+  --r-sm: 6px;   /* chips, inputs, tiny controls */
+  --r-md: 10px;  /* buttons, rows, list items */
+  --r-lg: 14px;  /* cards, panels, dialogs, floating surfaces */
+
+  /* Elevation — dark-tuned; float levels carry a 1px ice hairline so
+     they actually read against a near-black background */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-2: 0 4px 16px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(180, 220, 255, 0.06);
+  --shadow-3: 0 16px 48px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(180, 220, 255, 0.08);
+  --glow-cyan: 0 0 16px rgba(109, 243, 255, 0.3);
+  --glow-mint: 0 0 16px rgba(91, 255, 181, 0.3);
+  --glow-ice: 0 0 16px rgba(120, 200, 255, 0.3);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --t-fast: 120ms;
+  --t-med: 220ms;
+  --t-slow: 420ms;
+}
+
+html,
+body {
+  background: rgb(var(--bg-0));
+  color: rgb(var(--ink-1));
+  font-family: var(--font-sans), "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  min-height: 100vh;
+}
+
+::selection {
+  background: rgba(109, 243, 255, 0.25);
+}
+
+/* ── Type roles — exactly four beyond body text. Tailwind utilities
+      placed after these classes still win (they live in @layer components). ── */
+@layer components {
+  /* Page-level label. One per view. */
+  .text-eyebrow {
+    font-family: var(--font-mono), "JetBrains Mono", ui-monospace, monospace;
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: rgb(var(--ink-3));
+  }
+  /* Card titles, table headers, chips — THE standard micro-caps. */
+  .text-label {
+    font-family: var(--font-mono), "JetBrains Mono", ui-monospace, monospace;
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  /* Dense metadata, pin labels. 10px floor — nothing smaller exists. */
+  .text-micro {
+    font-family: var(--font-mono), "JetBrains Mono", ui-monospace, monospace;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+  }
+  /* Stat numerals. */
+  .text-display {
+    font-family: var(--font-mono), "JetBrains Mono", ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 32px;
+    line-height: 1.1;
+    letter-spacing: -0.01em;
+    font-weight: 500;
+  }
+
+  /* ── Surface discipline — two glass levels + one solid. ── */
+  /* In-flow content card (solid). */
+  .surface-panel {
+    background: rgb(var(--bg-2));
+    border: 1px solid var(--line-1);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-1);
+  }
+  /* Floating over the map: rails, HUD clusters, overlay chrome. */
+  .surface-glass {
+    background: rgb(var(--bg-1) / 0.85);
+    border: 1px solid var(--line-1);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-2);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  /* Dialogs, popovers, dropdown results, command palette. */
+  .surface-float {
+    background: rgb(var(--bg-2));
+    border: 1px solid var(--line-2);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-3);
+  }
+}
+
+/* ── MapLibre chrome, themed to the HUD ── */
+.maplibregl-marker {
+  cursor: pointer;
+}
+.maplibregl-popup-content {
+  background: rgb(var(--bg-2) / 0.95);
+  color: rgb(var(--ink-1));
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  padding: 12px 14px;
+  font-family: var(--font-sans), "Space Grotesk", sans-serif;
+  font-size: 13px;
+  box-shadow: var(--shadow-2);
+}
+.maplibregl-popup-tip {
+  display: none;
+}
+.maplibregl-ctrl-group {
+  background: rgb(var(--bg-2) / 0.85) !important;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md) !important;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  box-shadow: none !important;
+  overflow: hidden;
+}
+.maplibregl-ctrl-group button {
+  background: transparent !important;
+  border-radius: 0 !important;
+  transition: background-color var(--t-fast) var(--ease-out);
+}
+.maplibregl-ctrl-group button + button {
+  border-top: 1px solid var(--line-1) !important;
+}
+.maplibregl-ctrl-group button:hover {
+  background: var(--line-1) !important;
+}
+.maplibregl-ctrl button .maplibregl-ctrl-icon {
+  filter: invert(0.82) hue-rotate(180deg) saturate(0.35) brightness(1.05);
+}
+.maplibregl-ctrl-attrib {
+  background: rgb(var(--bg-2) / 0.7) !important;
+  color: rgb(var(--ink-2)) !important;
+  font-size: 10px !important;
+}
+.maplibregl-ctrl-attrib a {
+  color: rgb(var(--cyan)) !important;
+}
+
+/* Subtle glow used on focused/booked pins */
+.pin-glow {
+  filter: drop-shadow(0 0 8px currentColor);
+}
+
+/* Scrollbars (dark, subtle) */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(180, 220, 255, 0.1);
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(180, 220, 255, 0.2);
+}
+
+/* ── Reduced motion: collapse every CSS animation/transition.
+      framer-motion is covered by <MotionConfig reducedMotion="user"> in
+      the root layout; maplibre camera flights via cameraDuration() in
+      lib/motion.ts. ── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+

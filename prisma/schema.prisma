@@ -1,0 +1,351 @@
+// Gap Year Planner — Prisma schema
+// SQLite via DATABASE_URL=file:./dev.db
+// All enums use string columns because SQLite doesn't support native enums.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Trip ────────────────────────────────────────────────────────────────
+model Trip {
+  id        String   @id @default(cuid())
+  name      String   @default("Gap Year 2026–27")
+  startDate DateTime
+  endDate   DateTime
+  budgetUsd Float?
+  notes     String?
+
+  // seedNotes: the raw plan doc the owner pasted at trip-creation time. Kept
+  // separate from `notes` (which is editorial) so it can be re-shown later
+  // and re-fed to Compass on demand without dragging in unrelated text.
+  // The /api/trips/[id]/deep-start route reads this and kicks off Compass
+  // to materialize the plan (map pins, edges, tasks, budget) from it.
+  seedNotes String?
+
+  // isPrimary marks the single "Sol-integrated" trip — the gap year. For
+  // primary trips, Compass pulls in the Sol brain bridge (telegram history,
+  // standing rules, cross-surface memory). For non-primary trips (a summer
+  // weekender, a buddies-trip), the brain bridge is skipped so gap-year
+  // context doesn't bleed into unrelated plans.
+  isPrimary Boolean  @default(false)
+
+  locations Location[]
+  edges     Edge[]
+  tasks     Task[]
+  picks     Pick[]
+  members   TripMember[]
+  sessions  ChatSession[]
+}
+
+// ─── TripMember ──────────────────────────────────────────────────────────
+// Token-based co-pilots. the owner (owner) adds an email to a trip; an email
+// goes out with a /join/<token> link. Clicking it sets a cookie that scopes
+// the visitor to ONLY that trip with edit access. No sign-in needed.
+//
+// Revocation = set revoked=true; the cookie stops resolving and the row
+// becomes ignored. Tokens are cryptographically random base64url.
+model TripMember {
+  id         String    @id @default(cuid())
+  tripId     String
+  email      String
+  token      String    @unique
+  // editor | viewer (only editor wired in v1; column reserved for future)
+  role       String    @default("editor")
+  addedAt    DateTime  @default(now())
+  lastSeenAt DateTime?
+  revoked    Boolean   @default(false)
+
+  trip Trip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@unique([tripId, email])
+  @@index([tripId])
+  @@index([token])
+}
+
+// ─── Location ────────────────────────────────────────────────────────────
+// Supports nested sub-locations: a country pin (parentId=null) holds child
+// city pins (parentId=country.id). The map renders parents by default and
+// children when a parent is expanded.
+model Location {
+  id            String    @id @default(cuid())
+  tripId        String
+  parentId      String?
+  name          String
+  countryCode   String    // ISO-3166-1 alpha-2
+  lat           Float
+  lng           Float
+  arrivalDate   DateTime?
+  departureDate DateTime?
+  orderIndex    Int       @default(0)
+
+  // PLANNED | TENTATIVE | BOOKED | DROPPED
+  status        String    @default("PLANNED")
+
+  description   String?
+
+  // Cached deep-info JSON. Refreshed by Scout on demand.
+  hostelLinks    String?  // JSON array
+  workawayLinks  String?  // JSON array
+  photos         String?  // JSON array
+  weatherSummary String?
+  visaNote       String?
+  foodCostNote  String?
+
+  // Per-leg risk + resilience brief — JSON: { scams, safeAreas, avoidAreas,
+  // embassy, emergency, culturalNotes, healthTips, financialTips, lastUpdated }
+  // Set by Compass via set_risk_brief tool after Scout research.
+  riskBrief      String?
+
+  // ─── Budget fields ─────────────────────────────────────────────────────
+  // Predicted: Compass fills these from research / the owner's spend rate.
+  // Used by the Full-Predict budget mode.
+  predictedLodgingUsdPerNight Float?
+  predictedDailyUsd           Float?  // food + activities per day
+  // Actual spend (Known mode). the owner logs as he goes.
+  actualLodgingUsd            Float?
+  actualDailyUsd              Float?
+
+  trip      Trip       @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  parent    Location?  @relation("LocationChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  children  Location[] @relation("LocationChildren")
+  tasks     Task[]
+  fromEdges Edge[]     @relation("EdgeFrom")
+  toEdges   Edge[]     @relation("EdgeTo")
+  picks     Pick[]
+
+  @@index([tripId])
+  @@index([parentId])
+}
+
+// ─── Edge ────────────────────────────────────────────────────────────────
+// Transit options between two top-level Locations. Multi-mode: an edge can
+// hold flight + bus + ferry alternatives, with one preferred.
+model Edge {
+  id              String  @id @default(cuid())
+  tripId          String
+  fromLocationId  String
+  toLocationId    String
+
+  // Each entry: { mode, durationHrs, costUsd?, providerLink?, notes? }
+  modes           String  // JSON array
+  preferredMode   String?
+
+  // UNPLANNED | RESEARCHING | BOOKED
+  bookingStatus   String  @default("UNPLANNED")
+
+  // Actual paid price once booked (Known mode). Distinct from the modes JSON
+  // which holds estimates per option.
+  bookedCostUsd   Float?
+
+  // Sky writes here: [{ checkedAt, lowestPriceUsd, providerLink }]
+  flightHistory   String?
+
+  trip Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  from Location  @relation("EdgeFrom", fields: [fromLocationId], references: [id], onDelete: Cascade)
+  to   Location  @relation("EdgeTo",   fields: [toLocationId],   references: [id], onDelete: Cascade)
+
+  @@index([tripId])
+  @@index([fromLocationId])
+  @@index([toLocationId])
+}
+
+// ─── Task ────────────────────────────────────────────────────────────────
+model Task {
+  id         String    @id @default(cuid())
+  tripId     String
+  locationId String?
+
+  // VISA | FLIGHT | HOSTEL | JOB | VACCINE | GEAR | MONEY | DOC | MISC
+  category   String
+  title      String
+  notes      String?
+
+  // P0 | P1 | P2
+  priority   String    @default("P1")
+  // TODO | DOING | BLOCKED | DONE
+  status     String    @default("TODO")
+
+  dueDate    DateTime?
+  // Budget: estimated and actual cost of completing this task. Used for
+  // visa fees, vaccinations, gear purchases, etc.
+  costEstimateUsd Float?
+  actualCostUsd   Float?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  trip        Trip             @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  location    Location?        @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  assignments TaskAssignment[]
+
+  @@index([tripId])
+  @@index([status])
+  @@index([locationId])
+}
+
+// ─── TaskAssignment ─────────────────────────────────────────────────────
+// Per-person check-off + per-person paid amount on a shared task. A trip
+// member (or the owner) marks themselves done on a task and optionally
+// records what THEY paid toward it. Lets the buddies see who's bought
+// their flight, who's booked their hotel — and lets each person see their
+// own share of the spend in the budget rollup.
+//
+// `byEmail` identifies the person: a member's invite email, or the owner's
+// Gmail (the owner). Unique per (task, email) so toggling off-then-on
+// doesn't create dupes.
+model TaskAssignment {
+  id          String    @id @default(cuid())
+  taskId      String
+  byEmail     String
+  byName      String?
+  completedAt DateTime?
+  paidUsd     Float?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, byEmail])
+  @@index([taskId])
+  @@index([byEmail])
+}
+
+// ─── Chat ────────────────────────────────────────────────────────────────
+model ChatSession {
+  id        String   @id @default(cuid())
+  // tripId scopes every chat to a single trip — the owner's gap-year sessions
+  // never bleed into the summer trip and vice versa. Nullable only because
+  // the column was backfilled from an older schema; new sessions must set it.
+  // onDelete: Cascade so deleting a trip nukes its chat history.
+  tripId    String?
+  title     String   @default("New session")
+  archived  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Active server-driven tour state. JSON:
+  //   { legId, stops: string[], cursor: number, startedAt: iso }
+  // When set, "next" cues in chat advance the tour deterministically and
+  // the LLM is barred from emitting tour_focus calls. Cleared on completion
+  // or explicit stop.
+  tourRun   String?
+
+  trip        Trip?        @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  messages    Message[]
+  attachments Attachment[]
+
+  @@index([tripId])
+}
+
+// ─── Attachment ─────────────────────────────────────────────────────────
+// Files the owner or a member uploads into a Compass chat session — itinerary
+// PDFs, screenshots of confirmation emails, hand-written notes photos, etc.
+// Compass (running via Claude Code CLI subprocess) reads these via the
+// CLI's native Read tool using `storagePath` — the path is absolute and
+// scoped under apps/gap_planner/uploads/<sessionId>/. Cascade-delete with
+// the session keeps the row + file lifecycle aligned; the disk cleanup
+// happens in the DELETE handler.
+model Attachment {
+  id          String   @id @default(cuid())
+  sessionId   String
+  filename    String
+  mimeType    String
+  sizeBytes   Int
+  storagePath String
+  uploadedBy  String?
+  uploadedAt  DateTime @default(now())
+
+  session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+}
+
+model Message {
+  id        String   @id @default(cuid())
+  sessionId String
+
+  // USER | ASSISTANT | TOOL | SYSTEM
+  role      String
+  // "compass" | "scout" | "sky" | null (user/system)
+  agentName String?
+  content   String   // markdown for user/assistant; JSON for tool results
+  toolCalls String?  // JSON array of { name, input, output, status, subEvents? }
+  thinking  String?  // raw thinking-block text from extended-thinking turns
+  // True while the agent is still actively producing this message. Polling
+  // clients use this to know when to stop refetching. Set to false on done/error.
+  streaming Boolean  @default(false)
+  // If the run errored, the message captures the error text. content holds
+  // partial output up to the failure point.
+  error     String?
+  createdAt DateTime @default(now())
+
+  session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+}
+
+// ─── Pick ────────────────────────────────────────────────────────────────
+// Saved option from the Research browser (/research). User searches stays /
+// transit / food / activities, browses cards, taps Save to keep one. Each
+// Pick may also spawn a Task pinned to its location (linked via taskId).
+model Pick {
+  id         String   @id @default(cuid())
+  tripId     String
+  locationId String?
+  // STAY | TRANSIT | FOOD | ACTIVITY
+  kind       String
+  title      String
+  summary    String?
+  url        String
+  photoUrl   String?
+  priceUsd   Float?
+  source     String?  // domain like "hostelworld.com"
+  archived   Boolean  @default(false)
+  savedAt    DateTime @default(now())
+  taskId     String?  // optional companion task id
+
+  trip     Trip      @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  location Location? @relation(fields: [locationId], references: [id], onDelete: SetNull)
+
+  @@index([tripId, archived])
+  @@index([locationId])
+}
+
+// ─── Insight ─────────────────────────────────────────────────────────────
+// Compass pushes proactive insights here via push_insight. The deep-dive
+// page surfaces them as toasts; user can dismiss.
+model Insight {
+  id          String   @id @default(cuid())
+  tripId      String
+  locationId  String?
+  // deadline | gap | tip | warning | budget | route
+  kind        String
+  // low | med | high
+  severity    String   @default("med")
+  title       String
+  body        String
+  // Optional CTA — short verb phrase like "Schedule vaccine"
+  action      String?
+  // Optional in-app route to act on (e.g., "/leg/abc" or "/budget")
+  actionUrl   String?
+  dismissed   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([tripId, dismissed])
+  @@index([locationId])
+}
+
+// ─── Memory (three namespaces: user, trip, session:<id>) ─────────────────
+model Memory {
+  id        String   @id @default(cuid())
+  namespace String
+  key       String
+  value     String   // JSON-serialized
+  updatedAt DateTime @updatedAt
+
+  @@unique([namespace, key])
+}
